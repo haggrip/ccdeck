@@ -35,6 +35,9 @@ import { useSessionLinks } from "../use-session-links";
 import { missionRemote, remoteOpeners, type RemoteLive, type RemoteMachine } from "../remote-sessions";
 import { rank, type Row } from "./SessionList";
 import BriefPoints from "./BriefPoints";
+import MissionLanes, { TaskLaneMenu, type SessionFacts } from "./MissionLanes";
+import { taskMove, tasksByLane } from "../lanes";
+import type { Lane, LaneOp } from "../status-todo";
 
 export const MISSION_ID = "mission";
 /** No paired deck: the default, one array so the memos below hold. */
@@ -86,10 +89,13 @@ export function DesktopButton({ label, onPress, compact = false }: { label: stri
   );
 }
 
-function Task({ item, now, sessions, desktop, linked, remote, onOpenSession, onOpenDesktop, onOpenRemote, act, dismiss, t }: {
+function Task({ item, now, sessions, desktop, linked, remote, onOpenSession, onOpenDesktop, onOpenRemote, act, dismiss, lanes, laneId, showLane, onLane, t }: {
   item: TodoItem; now: number; sessions: ReadonlySet<string>; desktop: DesktopLinks;
   /** The session its PR or ticket is worked on in (session-links.ts). */
   linked?: string;
+  /** The lanes, the one this task is in, and whether to name it (under
+   *  Waiting on you, which gathers every lane's asks). */
+  lanes?: readonly Lane[]; laneId?: string | null; showLane?: boolean; onLane?: (op: LaneOp) => void;
   remote: ReadonlyMap<string, string>;
   onOpenSession: (id: string) => void; onOpenDesktop: (id: string) => void; onOpenRemote?: (remoteId: string) => void;
   act: StatusTodoHandle["act"]; dismiss: StatusTodoHandle["dismiss"]; t: TFunction;
@@ -130,9 +136,13 @@ function Task({ item, now, sessions, desktop, linked, remote, onOpenSession, onO
             </span>
           )}
           {snoozed && <span className="mi-due">{t("brief.todo.snoozed", { time: whenShort(item.snoozedUntil!, now) })}</span>}
+          {showLane && laneId && <span className="mi-lane-tag">{lanes?.find(l => l.id === laneId)?.title}</span>}
         </div>
       </div>
       <div className="mi-task-acts">
+        {onLane && lanes && lanes.length > 0 && (
+          <TaskLaneMenu laneId={laneId ?? null} lanes={lanes} title={item.title} t={t} onMove={to => onLane(taskMove(item, to))} />
+        )}
         {openApp && <DesktopButton label={t("brief.open.desktop")} onPress={openApp} />}
         <span className="mi-glyphs">
           {snoozed ? (
@@ -379,6 +389,21 @@ export function MissionPage({ rows, now, desktop, onOpenSession, onOpenDesktop, 
   const refresh = () => { if (!selfPressAccepted(runningRef.current)) return; brief.refresh(); };
 
   const { waiting, todo: next } = splitOpen(todo.view?.open ?? []);
+  // The work as outcomes: each open task's lane (lanes.ts), the rest loose.
+  const lanes = todo.view?.lanes ?? [];
+  const placed = tasksByLane(next, lanes, todo.view?.itemLanes, links.items);
+  const asks = tasksByLane(waiting, lanes, todo.view?.itemLanes, links.items);
+  const askLane = new Map<string, string>();
+  for (const [id, items] of asks.byLane) for (const i of items) askLane.set(i.id, id);
+  const taskLane = new Map<string, string>();
+  for (const [id, items] of placed.byLane) for (const i of items) taskLane.set(i.id, id);
+  const sessionFacts = (sid: string): SessionFacts | null => {
+    const r = rows.find(x => x.sessionId === sid);
+    const live = r ? liveState(r) : null;
+    const app = inDesktop(sid, desktop);
+    if (!r && !app) return null;
+    return { label: r?.label ?? "", live, working: live === "working", app };
+  };
   const closed = todo.view?.closed ?? [];
   const dismissed = todo.view?.dismissed ?? [];
   const gone = new Set(dismissed.map(d => d.key));
@@ -457,11 +482,14 @@ export function MissionPage({ rows, now, desktop, onOpenSession, onOpenDesktop, 
             {keeperFailed && <p className="mi-flag">{t("brief.todo.keeperFailed", { message: keeperFailed.message || keeperFailed.code })}</p>}
 
             <Group id="mi-now" tone="now" title={t("brief.section.waiting")} items={waiting} empty={t("brief.mission.clear")}>
-              {waiting.map(i => <Task key={i.id} item={i} linked={links.items[i.id]} {...rest} />)}
+              {waiting.map(i => <Task key={i.id} item={i} linked={links.items[i.id]} lanes={lanes} laneId={askLane.get(i.id) ?? null} showLane onLane={todo.lane} {...rest} />)}
             </Group>
-            <Group id="mi-next" tone="next" title={t("brief.section.todo")} items={next} empty={t("brief.section.empty")}>
-              {next.map(i => <Task key={i.id} item={i} linked={links.items[i.id]} {...rest} />)}
-            </Group>
+            <MissionLanes
+              lanes={lanes} archived={todo.view?.archivedLanes ?? []}
+              tasks={placed.byLane} waiting={new Map([...asks.byLane].map(([id, items]) => [id, items.length]))} loose={placed.loose}
+              renderTask={i => <Task key={i.id} item={i} linked={links.items[i.id]} lanes={lanes} laneId={taskLane.get(i.id) ?? null} onLane={todo.lane} {...rest} />}
+              session={sessionFacts} liveWords={live => t(LIVE_MSGS[live as LiveState] ?? "brief.mission.live.unread")}
+              onOpenSession={onOpenSession} onOpenDesktop={onOpenDesktop} onLane={todo.lane ?? (() => {})} t={t} />
             {closed.length > 0 && (
               <details className="mi-closed">
                 <summary className="mi-h">{t("brief.todo.recent")}<span className="mi-n">{closed.length}</span></summary>

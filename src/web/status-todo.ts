@@ -56,7 +56,65 @@ export interface TodoView {
   keeperQueued?: number;
   /** The keeper has the user's own words to read, or is reading them. */
   keeperReading?: boolean;
+  /** The work as outcomes (src/server/status-lanes.mjs), and the lane each
+   *  open task is in. Absent from a deck before lanes. */
+  lanes?: Lane[];
+  archivedLanes?: Lane[];
+  itemLanes?: Record<string, string>;
 }
+
+export type LaneState = "active" | "watch" | "archived";
+export type ArtifactKind = "ticket" | "pr" | "session" | "slack" | "link";
+
+/** What the deck read of a watched PR's release (status-gh.mjs releaseStates). */
+export interface ArtifactRelease {
+  state: "open" | "closed" | "merged";
+  mergedAt?: number;
+  /** The first release whose tag holds the merge; null: merged, not released yet. */
+  release?: { tag: string; at: number } | null;
+  hasReleases?: boolean;
+  checkedAt?: number;
+}
+
+export interface LaneArtifact {
+  key: string;
+  kind: ArtifactKind;
+  title: string;
+  source: "github" | "gitlab" | "slack" | "jira" | "linear" | "session" | "sentry" | "other";
+  by: "brief" | "hagai" | "deck";
+  url?: string;
+  sessionId?: string;
+  state?: string;
+  release?: ArtifactRelease;
+  addedAt?: number;
+  seenAt?: number;
+}
+
+export interface Lane {
+  id: string;
+  title: string;
+  next?: string;
+  state: LaneState;
+  stateBy: "brief" | "hagai";
+  named: boolean;
+  origin: "brief" | "hagai";
+  artifacts: LaneArtifact[];
+  createdAt: number;
+  updatedAt: number;
+  archivedAt?: number;
+}
+
+/** What the page asks of the lanes (status-lanes.mjs laneOp). */
+export type LaneOp =
+  | { op: "create"; title: string }
+  | { op: "rename"; id: string; title: string }
+  | { op: "archive" | "unarchive" | "watch" | "activate"; id: string }
+  | { op: "add"; id: string; url: string }
+  | { op: "remove"; id: string; key: string }
+  | { op: "move"; key: string; to: string; url?: string; sessionId?: string; title?: string };
+
+/** A lane's to-do in "No lane", for a move. */
+export const NO_LANE = "-";
 
 /** The kinds that are someone waiting on you, under "Waiting on you"; the
  *  rest are things to do, under "To do". */

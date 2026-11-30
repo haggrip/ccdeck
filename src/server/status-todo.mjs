@@ -35,6 +35,12 @@ import { mkdir, readFile, chmod } from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic-write.mjs";
+import { linkKindOf, safeUrl, urlKey } from "./link-keys.mjs";
+import { applyReleases, ingestLanes, laneOp, lanesForPrompt, lanesView, normaliseLanes, normalisePins, watchedPrUrls } from "./status-lanes.mjs";
+
+// The link helpers moved to link-keys.mjs, which the lanes share; these two
+// stay importable from here, where the rest of the deck has always found them.
+export { linkKindOf, safeUrl };
 import { wrapKey } from "./session-wrap.mjs";
 
 export const TODO_DIR = "status-todo";
@@ -77,39 +83,7 @@ const text = (v, max) => {
   return s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s;
 };
 
-/** An https URL, or nothing. */
-export function safeUrl(v) {
-  if (typeof v !== "string" || v.length > 2000) return null;
-  try {
-    const u = new URL(v.trim());
-    return u.protocol === "https:" && u.hostname ? u.href : null;
-  } catch { return null; }
-}
-
 const sessionIdOf = v => (typeof v === "string" && /^[\w.:-]{1,120}$/.test(v) ? v : null);
-
-/** What kind of page a URL is, for its chip: a PR, a Slack message, a ticket. */
-export function linkKindOf(url) {
-  try {
-    const u = new URL(url);
-    if (/(^|\.)github\.com$/.test(u.hostname) && /\/pull\/\d+/.test(u.pathname)) return "pr";
-    if (/(^|\.)gitlab\./.test(u.hostname) && /\/merge_requests\/\d+/.test(u.pathname)) return "pr";
-    if (/(^|\.)slack\.com$/.test(u.hostname)) return "slack";
-    if (/atlassian\.net$|jira/.test(u.hostname) || /\/browse\/[A-Z][A-Z0-9]+-\d+/.test(u.pathname)) return "ticket";
-    if (/(^|\.)linear\.app$/.test(u.hostname)) return "ticket";
-  } catch { /* not a URL */ }
-  return "url";
-}
-
-/** A URL as a key: no fragment, no trailing slash, no query noise. */
-function urlKey(url) {
-  try {
-    const u = new URL(url);
-    u.hash = "";
-    for (const k of [...u.searchParams.keys()]) if (/^utm_|^ref$|^notification_referrer_id$/.test(k)) u.searchParams.delete(k);
-    return u.href.replace(/\/$/, "");
-  } catch { return url; }
-}
 
 const shortHash = s => createHash("sha256").update(String(s)).digest("hex").slice(0, 16);
 
@@ -233,6 +207,9 @@ export function normaliseStore(raw) {
     v: 1,
     items,
     dismissed: dismissed.sort((a, b) => a.at - b.at).slice(-MAX_DISMISSED),
+    // The work as outcomes, and where the user put things (status-lanes.mjs).
+    lanes: normaliseLanes(r.lanes),
+    lanePins: normalisePins(r.lanePins),
     keeper: {
       lastRunAt: Number.isFinite(r.keeper?.lastRunAt) ? r.keeper.lastRunAt : null,
       lastCostUsd: Number.isFinite(r.keeper?.lastCostUsd) ? r.keeper.lastCostUsd : null,
@@ -868,7 +845,7 @@ export function todoView(store, now, extra = {}) {
   const open = sortOpen(store.items.filter(i => i.state === "open"), now);
   const closed = store.items.filter(i => i.state === "closed" && now - i.closedAt < RECENT_MS).sort((a, b) => b.closedAt - a.closedAt);
   const dismissed = [...(store.dismissed ?? [])].reverse();
-  return { ok: true, now, open, closed, dismissed, keeper: store.keeper, ...extra };
+  return { ok: true, now, open, closed, dismissed, keeper: store.keeper, ...lanesView(store, open), ...extra };
 }
 
 // ── the runtime ──────────────────────────────────────────────────────────────
@@ -1081,8 +1058,11 @@ export function createStatusTodo({
       try { ({ rows = [] } = await sessions()); } catch (err) { log(`status todo: sessions unreadable (${err?.message ?? err})`); }
       const added = [...gh.added, ...ingestBrief(store, brief, t, { rows })];
       const closed = applyLinkStates(store, brief?.linkStates, t);
+      // The brief's lanes, then what gh read of the watched PRs' releases.
+      const lanes = ingestLanes(store, brief?.lanes, t);
+      const releases = applyReleases(store, brief?.releases, t);
       if (added.length) { queue.briefs.push(added.map(i => ({ id: i.id, title: i.title, detail: i.detail }))); schedule(); }
-      if (added.length || closed || revived.length || gh.changed) await commit();
+      if (added.length || closed || revived.length || gh.changed || lanes || releases) await commit();
       return { added: added.length, closed, revived };
     },
     /** The pane's own buttons: close, reopen, snooze, unsnooze. */
@@ -1138,6 +1118,16 @@ export function createStatusTodo({
     async dismissed() { await load(); return dismissedForPrompt(store); },
     /** For the brief: the open PRs and tickets whose state it should read. */
     async watched() { await load(); return watchedLinks(store); },
+    /** For the brief: the lanes to sort into, and the watched lanes' PRs whose
+     *  release to read. */
+    async lanes() { await load(); return { ...lanesForPrompt(store), watchedPrs: watchedPrUrls(store) }; },
+    /** The page's own hand on the lanes (status-lanes.mjs laneOp). */
+    async lane(body) {
+      await load();
+      const r = laneOp(store, body, now());
+      if (r.ok) await commit();
+      return r.ok ? { ok: true, ...(r.lane ? { laneId: r.lane.id } : {}) } : r;
+    },
     settled: () => Promise.all([running, writing]),
     flush: () => { if (timer) { clearTimer(timer); timer = null; } return drain(); },
   };
