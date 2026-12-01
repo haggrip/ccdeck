@@ -4,7 +4,7 @@
 // list changes in the open page without a reload or a poll.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BriefItem } from "./status-brief";
-import { STATUS_TODO_EVENT, type TodoView } from "./status-todo";
+import { STATUS_TODO_EVENT, type LaneOp, type TodoView } from "./status-todo";
 
 export const STATUS_TODO_ROUTE = "/api/status-todo";
 
@@ -22,6 +22,8 @@ export interface StatusTodoHandle {
   /** The user's own words, for the list's keeper. */
   say: (text: string) => void;
   act: (action: "close" | "reopen" | "snooze" | "unsnooze", id: string, until?: number) => void;
+  /** Create, rename, archive or move things between lanes. */
+  lane?: (op: LaneOp) => void;
 }
 
 type Fetch = typeof fetch;
@@ -67,6 +69,7 @@ export function useStatusTodo(fetchFn: Fetch = (...a) => fetch(...a)): StatusTod
     view,
     say: useCallback(text => { if (text.trim()) call(`${STATUS_TODO_ROUTE}/say`, { text }); }, [call]),
     act: useCallback((action, id, until) => call(`${STATUS_TODO_ROUTE}/item`, { action, id, ...(until ? { until } : {}) }), [call]),
+    lane: useCallback((op: LaneOp) => call(`${STATUS_TODO_ROUTE}/lane`, op), [call]),
     dismiss: useCallback((target: { id: string } | { item: BriefItem }) => {
       if ("id" in target) call(`${STATUS_TODO_ROUTE}/item`, { action: "dismiss", id: target.id }, offerUndo);
       else {

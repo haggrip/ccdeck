@@ -49,6 +49,11 @@ export const MAX_ACTIVITY_PRS = 15;
 /** PRs read by reviewViews per brief: the review asks, and the activity's PRs. */
 export const MAX_REVIEW_VIEWS = MAX_WATCH + MAX_ACTIVITY_PRS;
 export const MAX_NOTIFICATIONS = 50;
+/** Watch in prod: merged PRs read per brief, releases listed per repo, and
+ *  release tags compared per PR (releaseStates). */
+export const MAX_RELEASE_PRS = 12;
+export const MAX_RELEASES = 15;
+export const MAX_RELEASE_COMPARES = 6;
 export const MAX_EXCERPT = 160;
 /** The first brief looks a day back; none looks back further than a week. */
 export const FIRST_SINCE_MS = 24 * 3600_000;
@@ -498,7 +503,67 @@ export function createGitHubReader({ run = execRunner, exists = canExec, now = (
     return out;
   }
 
-  return { read, reviewViews };
+  /**
+   * Which release each merged PR first reached, for the lanes in Watch in prod
+   * (status-lanes.mjs). saas-platform cuts a GitHub release for every version
+   * tag (2.91.0.0, 2.91.1…), some from release branches, so a merge commit is
+   * in a release when the tag's history holds it: `compare <tag>...<sha>` says
+   * "behind" or "identical". The newest release is asked first: when it lacks
+   * the commit, nothing older has it either, and the answer is "waiting for
+   * the next tag" in one call. Otherwise the releases after the merge are
+   * walked oldest first, at most MAX_RELEASE_COMPARES, for the first one.
+   * A repo with no releases (a deploy repo) says only that the PR merged.
+   *
+   * Resolves to [{ url, state, mergedAt?, release?, hasReleases? }], or null
+   * when there is no gh. GETs only, fixed argument vectors.
+   */
+  async function releaseStates(urls) {
+    if (gh === undefined) gh = await findGh(run, exists);
+    if (!gh) return null;
+    const list = [...new Set((Array.isArray(urls) ? urls : []).map(prUrlOf).filter(Boolean))].slice(0, MAX_RELEASE_PRS);
+    const releasesOf = new Map();
+    const out = [];
+    await inTurn(list, CONCURRENCY, async url => {
+      const v = await json(["pr", "view", url, "--json", "state,mergedAt,mergeCommit"]);
+      if (!v.ok || !v.value || typeof v.value !== "object") return;
+      const state = v.value.state === "MERGED" ? "merged" : v.value.state === "CLOSED" ? "closed" : "open";
+      const sha = typeof v.value.mergeCommit?.oid === "string" && /^[0-9a-f]{40}$/.test(v.value.mergeCommit.oid) ? v.value.mergeCommit.oid : null;
+      const mergedAt = ms(v.value.mergedAt);
+      if (state !== "merged" || !sha || !Number.isFinite(mergedAt)) { out.push({ url, state }); return; }
+      const { owner, repo } = prParts(url);
+      const slug = `${owner}/${repo}`;
+      if (!releasesOf.has(slug)) releasesOf.set(slug, readReleases(slug));
+      const releases = await releasesOf.get(slug);
+      if (!releases.length) { out.push({ url, state, mergedAt }); return; }
+      const holds = async tag => {
+        const r = await run(gh, ["api", "--method", "GET", `repos/${slug}/compare/${encodeURIComponent(tag)}...${sha}`, "--jq", ".status"]);
+        const status = r.code === 0 ? String(r.stdout).trim() : "";
+        return status === "behind" || status === "identical";
+      };
+      const newest = releases[0];
+      let found = null;
+      if (newest.at >= mergedAt && await holds(newest.tag)) {
+        found = newest;
+        const after = releases.filter(r => r.at >= mergedAt && r !== newest).sort((a, b) => a.at - b.at).slice(0, MAX_RELEASE_COMPARES - 1);
+        for (const r of after) if (await holds(r.tag)) { found = r; break; }
+      }
+      out.push({ url, state, mergedAt, release: found ? { tag: found.tag, at: found.at } : null, hasReleases: true });
+    });
+    return out;
+  }
+
+  /** A repo's newest published releases, newest first: [{ tag, at }]. */
+  async function readReleases(slug) {
+    const r = await json(["api", "--method", "GET", `repos/${slug}/releases?per_page=${MAX_RELEASES}`]);
+    if (!r.ok || !Array.isArray(r.value)) return [];
+    return r.value
+      .filter(x => x && !x.draft && !x.prerelease && typeof x.tag_name === "string" && /^[A-Za-z0-9._/-]{1,60}$/.test(x.tag_name))
+      .map(x => ({ tag: x.tag_name, at: ms(x.published_at) }))
+      .filter(x => Number.isFinite(x.at))
+      .sort((a, b) => b.at - a.at);
+  }
+
+  return { read, reviewViews, releaseStates };
 }
 
 /** A git branch's name as gh gives it, or null. */

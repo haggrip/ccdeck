@@ -37,6 +37,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic-write.mjs";
 import { LINK_STATES, dismissKeyOf } from "./status-todo.mjs";
+import { MAX_BRIEF_LANES, normaliseArtifact } from "./status-lanes.mjs";
 import { FIRST_SINCE_MS, MAX_SINCE_MS, PR_URL, activityPromptLines, activitySettledBy, githubPromptLines, normaliseActivity, normalisePrs, prUrlOf, reviewSettledBy, waitsOnOthers } from "./status-gh.mjs";
 
 export const BRIEF_FILE = "status-brief.json";
@@ -402,6 +403,7 @@ export function normaliseBrief(json) {
     waitingOn: normaliseWaitingOn(j.waitingOn),
     people,
     linkStates,
+    lanes: normaliseBriefLanes(j.lanes),
   };
 }
 
@@ -722,8 +724,55 @@ function normaliseReads(raw) {
   return Object.keys(out).length ? out : null;
 }
 
+/**
+ * How the brief sorts what it read into lanes (status-lanes.mjs): outcomes,
+ * not tickets or sessions (owner, 2026-11-30: "do they help to achieve x
+ * outcome. Sometimes it maps cleanly to ticket or sessions, sometimes none,
+ * such as PR reviews, or sometimes both"). It reuses the lanes there by id,
+ * and says nothing of a lane nothing it read touched, which the deck leaves
+ * as it is.
+ */
+export const LANES_HOW = [
+  "sort everything you read, and every item you return, into lanes. A lane is an outcome I am working toward (\"Audit trail reaches customers' tools\", \"ACME runs faster\"), not a ticket or a session: tickets, Claude sessions (by their id in brackets above), pull requests, threads and messages, alerts and asks each serve one, and a lane may hold several of each kind, or none of one.",
+  "Reuse the lanes under CURRENT LANES by their id: put what you read in the one whose outcome it serves, and update its next step. Start a new lane only for an outcome none of them serves. Keep the title of a lane marked (named by me), and never start a lane for an archived outcome.",
+  "Requests to review other people's pull requests share one lane, \"Teammates' PRs reviewed\". A lane whose work is merged or in Quality Review, where what is left is to see it behave in production, is \"watch\"; every other lane is \"active\".",
+  "Give each artifact a short title (a ticket's key and summary, a pull request's repo#number and title, a session's name, a thread's person or channel and what it is about) and its \"url\", or its \"sessionId\" for a session. Put each artifact in one lane. Every item in waiting, todo and waitingOn has its url or sessionId among some lane's artifacts. Include each ticket of my current sprint you read, in the lane of its outcome, with its status as \"state\".",
+  "List only lanes you have something to say about: a lane nothing you read touched stays as it is.",
+].join(" ");
+
+/** The lanes there now, for the prompt (status-todo.mjs lanes()). */
+function lanePromptLines(lanes) {
+  const list = Array.isArray(lanes?.lanes) ? lanes.lanes : [];
+  const archived = Array.isArray(lanes?.archived) ? lanes.archived : [];
+  return [
+    "CURRENT LANES (id · outcome · state · next step · some of its artifacts):",
+    ...(list.length
+      ? list.map(l => `- [${l.id}] ${JSON.stringify(l.title)} · ${l.state}${l.named ? " · (named by me)" : ""}${l.next ? ` · next: ${JSON.stringify(l.next)}` : ""}${l.artifacts?.length ? ` · ${l.artifacts.join("; ")}` : ""}`)
+      : ["- (none yet: start them from what you read)"]),
+    ...(archived.length ? [`Archived, leave alone: ${archived.map(t => JSON.stringify(t)).join(", ")}.`] : []),
+    "",
+  ];
+}
+
+/** A brief's lanes, checked: an id the deck gave, or a title; artifacts
+ *  that link somewhere. status-lanes.mjs ingestLanes checks them again. */
+function normaliseBriefLanes(raw) {
+  const out = [];
+  for (const L of Array.isArray(raw) ? raw.slice(0, MAX_BRIEF_LANES) : []) {
+    if (!L || typeof L !== "object") continue;
+    const id = typeof L.id === "string" && /^l_[0-9a-f]{12}$/.test(L.id) ? L.id : null;
+    const title = text(L.title, 80);
+    if (!id && !title) continue;
+    const artifacts = (Array.isArray(L.artifacts) ? L.artifacts : []).map(normaliseArtifact).filter(Boolean).slice(0, 40)
+      .map(a => ({ title: a.title, ...(a.url ? { url: a.url } : { sessionId: a.sessionId }), source: a.source, ...(a.state ? { state: a.state } : {}) }));
+    const next = text(L.next, 160);
+    out.push({ ...(id ? { id } : {}), title, ...(next ? { next } : {}), state: L.state === "watch" ? "watch" : "active", artifacts });
+  }
+  return out;
+}
+
 /** What the model is asked. Pure, so the suite can read it. */
-export function buildPrompt({ sessions, reach, tools = [], since, now = Date.now(), hidden = [], watch = [], dismissed = [], github = null, slackIgnore = [] }) {
+export function buildPrompt({ sessions, reach, tools = [], since, now = Date.now(), hidden = [], watch = [], dismissed = [], github = null, slackIgnore = [], lanes = null }) {
   // Named in full, so the model never reaches for one it was not given: a
   // call outside the run's list ends the run (claude-agent.mjs).
   const given = [...new Set((Array.isArray(tools) ? tools : []).filter(t => typeof t === "string"))].sort();
@@ -776,6 +825,7 @@ export function buildPrompt({ sessions, reach, tools = [], since, now = Date.now
       ? ["TOOLS (the only ones you have, all read-only):", ...given.map(n => `- ${n}`)]
       : ["TOOLS: none. Do not call any tool."]),
     "",
+    ...lanePromptLines(lanes),
     ...(github?.status === "on" && reach.github === "on" ? [...githubPromptLines(github), ...activityPromptLines(github.activity), ""] : []),
     want.length ? "ALSO LOOK AT:" : "No connector tools are available: brief from the sessions alone.",
     ...want.map(w => `- ${w}`),
@@ -785,6 +835,8 @@ export function buildPrompt({ sessions, reach, tools = [], since, now = Date.now
       ...watch.map(w => `- ${w.url} (${w.kind})`),
       "Report each in \"linkStates\" as one of: open, approved, merged, closed, green (checks passing), done (ticket finished), answered.",
     ] : []),
+    "",
+    `LANES: ${LANES_HOW}`,
     "",
     "JSON SHAPE:",
     "{",
@@ -796,6 +848,7 @@ export function buildPrompt({ sessions, reach, tools = [], since, now = Date.now
     '  "talkTo": [{ "kind": "feedback|talk", "person": "name", "title": "what about", "source": "...", "url": "...", "activityAt": "..." }],',
     ...(reach.slack === "on" ? ['  "waitingOn": [{ "person": "whom I asked", "title": "what I asked", "source": "slack", "url": "https://...", "channel": "the Slack channel\'s name, for a message posted in one", "askedAt": "ISO time of my first unanswered message" }],'] : []),
     '  "people": [{ "name": "...", "handle": "...", "why": "reviews, DMs or mentions that make them worth watching", "source": "github|slack|jira", "url": "https://..." }],',
+    '  "lanes": [{ "id": "a lane id from CURRENT LANES, or leave it out for a new lane", "title": "the outcome, under 60 characters", "next": "the next step toward it, under 120 characters", "state": "active|watch", "artifacts": [{ "title": "...", "url": "https://...", "sessionId": "...", "source": "jira|linear|github|slack|session|sentry|other", "state": "a ticket\'s or a pull request\'s status, when you know it" }] }],',
     '  "linkStates": [{ "url": "https://...", "state": "open|approved|merged|closed|green|done|answered" }]',
     "}",
   ].join("\n");
@@ -921,8 +974,11 @@ export function createStatusBrief({ dir, agent, sessions, todo = null, github = 
     // What the user dismissed, so the model spends nothing on it.
     let dismissed = [];
     try { dismissed = (await todo?.dismissed?.()) ?? []; } catch (err) { log(`status brief: the dismissed list could not be read (${err?.message ?? err})`); }
+    // The lanes there now, for the model to sort into (status-lanes.mjs).
+    let lanes = null;
+    try { lanes = (await todo?.lanes?.()) ?? null; } catch (err) { log(`status brief: the lanes could not be read (${err?.message ?? err})`); }
     const prompt = buildPrompt({
-      sessions: digest, reach, tools, now: startedAt, watch, github: gh,
+      sessions: digest, reach, tools, now: startedAt, watch, github: gh, lanes,
       // Since the last brief, and never less than a day back: a DM that was
       // waiting at the last brief is still waiting until it is answered.
       since: Math.min(s.brief?.at ?? startedAt, startedAt - 24 * 3600_000),
@@ -941,6 +997,8 @@ export function createStatusBrief({ dir, agent, sessions, todo = null, github = 
       const known = new Set(digest.map(d => d.id));
       const seenOf = new Map(rows.map(r => [r.id, { state: r.state, since: r.since }]));
       const brief = normaliseBrief(result.json);
+      // A session id the model made up links nowhere: the artifact goes.
+      for (const lane of brief.lanes) lane.artifacts = lane.artifacts.filter(a => !a.sessionId || known.has(a.sessionId));
       // A session id the model made up links nowhere: the item goes.
       for (const list of [brief.waiting, brief.todo, brief.talkTo]) {
         for (let i = list.length - 1; i >= 0; i--) {
@@ -996,11 +1054,22 @@ export function createStatusBrief({ dir, agent, sessions, todo = null, github = 
         const how = activitySettledBy(i, views?.get(i.url) ?? null, gh.account);
         if (how) i.settled = how;
       }
+      // The watched lanes' PRs: which release each one's merge first reached,
+      // read by the deck with gh (status-gh.mjs releaseStates).
+      let releases = null;
+      const watchedPrs = [...new Set([
+        ...(lanes?.watchedPrs ?? []),
+        ...brief.lanes.filter(l => l.state === "watch").flatMap(l => l.artifacts.map(a => prUrlOf(a.url)).filter(Boolean)),
+      ])].slice(0, 12);
+      if (watchedPrs.length && gh?.status === "on" && github?.releaseStates) {
+        try { releases = await github.releaseStates(watchedPrs); } catch (err) { log(`status brief: releases not read (${err?.message ?? err})`); }
+      }
       // What the model read less of than it was asked to (REQUIRED_READS).
       const short = readsShort(requiredReads(reach, tools), result.usage?.calls);
       if (Object.keys(short).length) log(`status brief: read in part: ${Object.entries(short).map(([k, r]) => `${k} ${r.done} of ${r.asked}`).join(", ")}`);
       s.brief = {
         ...brief, at: now(), model: s.settings.model, reach,
+        ...(Array.isArray(releases) && releases.length ? { releases } : {}),
         ...(Object.keys(short).length ? { reads: short } : {}),
         ...(gh?.status === "on" && gh.account ? { ghAccount: gh.account } : {}),
         ...(activity ? { activity } : {}),
