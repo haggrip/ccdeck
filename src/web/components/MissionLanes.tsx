@@ -205,12 +205,12 @@ function closeMenu(e: MouseEvent<HTMLElement>) {
 
 /** "Move to…": every other lane, and No lane when it is in one. A menu like
  *  the lane's own, not a <select>, whose option list the OS draws. */
-function MoveMenu({ lanes, current, label, onPick, none = false, t }: { lanes: readonly Lane[]; current: string | null; label: string; onPick: (to: string) => void; none?: boolean; t: TFunction }) {
+function MoveMenu({ lanes, current, label, onPick, none = false, compact = false, t }: { lanes: readonly Lane[]; current: string | null; label: string; onPick: (to: string) => void; none?: boolean; compact?: boolean; t: TFunction }) {
   const others = lanes.filter(l => l.id !== current && l.state !== "archived");
   if (!others.length && !(none && current)) return null;
   return (
     <details className="ml-menu">
-      <summary className="stp-chip" aria-label={label} title={label}>{t("brief.lanes.moveTo")}</summary>
+      <summary className={compact ? "glyph-btn" : "stp-chip"} aria-label={label} title={label}>{compact ? <KitIcon name="group" /> : t("brief.lanes.moveTo")}</summary>
       <div className="ml-menu-pop">
         {others.map(l => <button key={l.id} type="button" className="ml-menu-item" onClick={e => { closeMenu(e); onPick(l.id); }}>{l.title}</button>)}
         {none && current && <button type="button" className="ml-menu-item" onClick={e => { closeMenu(e); onPick(NO_LANE); }}>{t("brief.lanes.noLane")}</button>}
@@ -221,5 +221,6 @@ function MoveMenu({ lanes, current, label, onPick, none = false, t }: { lanes: r
 
 /** A task's own "move to a lane": every other lane, and No lane. */
 export function TaskLaneMenu({ laneId, lanes, onMove, title, t }: { laneId: string | null; lanes: readonly Lane[]; onMove: (to: string) => void; title: string; t: TFunction }) {
-  return <MoveMenu lanes={lanes} current={laneId} none label={t("brief.lanes.move", { title })} onPick={onMove} t={t} />;
+  // A glyph, not words: a task's card already carries four controls.
+  return <MoveMenu lanes={lanes} current={laneId} none compact label={t("brief.lanes.move", { title })} onPick={onMove} t={t} />;
 }

@@ -349,6 +349,9 @@ export function WaitingOnOthers({ items, now, t }: { items: readonly WaitingOn[]
 }
 
 export interface MissionProps {
+  /** Which page: Mission (the brief, Waiting on you, To do) or Lanes (the
+   *  work as outcomes, MissionLanes.tsx). Mission when not said. */
+  page?: "mission" | "lanes";
   rows: readonly Row[];
   now: number;
   desktop: DesktopLinks;
@@ -372,7 +375,8 @@ export default function MissionView(props: MissionProps) {
   return <MissionPage {...props} brief={brief} todo={todo} links={links} />;
 }
 
-export function MissionPage({ rows, now, desktop, onOpenSession, onOpenDesktop, links = NO_LINKS, remote = NO_MACHINES, onOpenRemote, brief, todo }: MissionProps & { brief: StatusBriefHandle; todo: StatusTodoHandle }) {
+export function MissionPage({ page = "mission", rows, now, desktop, onOpenSession, onOpenDesktop, links = NO_LINKS, remote = NO_MACHINES, onOpenRemote, brief, todo }: MissionProps & { brief: StatusBriefHandle; todo: StatusTodoHandle }) {
+  const lanesPage = page === "lanes";
   const t = useT();
   const [draft, setDraft] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -397,6 +401,9 @@ export function MissionPage({ rows, now, desktop, onOpenSession, onOpenDesktop, 
   for (const [id, items] of asks.byLane) for (const i of items) askLane.set(i.id, id);
   const taskLane = new Map<string, string>();
   for (const [id, items] of placed.byLane) for (const i of items) taskLane.set(i.id, id);
+  // On the Lanes page a lane holds all its tasks, its asks first.
+  const every = tasksByLane([...waiting, ...next], lanes, todo.view?.itemLanes, links.items);
+  const everyLane = new Map<string, string>([...askLane, ...taskLane]);
   const sessionFacts = (sid: string): SessionFacts | null => {
     const r = rows.find(x => x.sessionId === sid);
     const live = r ? liveState(r) : null;
@@ -440,7 +447,7 @@ export function MissionPage({ rows, now, desktop, onOpenSession, onOpenDesktop, 
       <div className="mi-wrap">
         <header className="mi-head">
           <div className="mi-title-row">
-            <h2 className="mi-title" id="mi-title">{t("board.view.mission")}</h2>
+            <h2 className="mi-title" id="mi-title">{t(lanesPage ? "board.view.lanes" : "board.view.mission")}</h2>
             <span className="mi-date">{new Date(now).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })}</span>
             <span className="mi-tools">
               <button type="button" className="glyph-btn" onClick={refresh}
@@ -450,17 +457,31 @@ export function MissionPage({ rows, now, desktop, onOpenSession, onOpenDesktop, 
                 onClick={() => setSettingsOpen(o => !o)} aria-label={t("brief.settings")} title={t("brief.settings")}><KitIcon name="settings" /></button>
             </span>
           </div>
-          <ul className="mi-stats">
+          {!lanesPage && <ul className="mi-stats">
             {stats.map(s => (
               <li key={s.key} className="mi-stat" data-stat={s.key} data-zero={s.n === 0 ? "" : undefined}>
                 <span className="mi-stat-n">{s.n}</span>
                 <span className="mi-stat-label">{s.label}</span>
               </li>
             ))}
-          </ul>
+          </ul>}
         </header>
         {settingsOpen && view && <div className="mi-card mi-settings"><Settings view={view} handle={brief} t={t} /></div>}
 
+        {lanesPage ? (
+          <div className="ml-page">
+            {view && b && <p className="mi-meta">{metaLine(view, now, t)}</p>}
+            {readsLines(view, t).map(line => <p key={line} className="mi-reads">{line}</p>)}
+            {state}
+            {failed && <p className="mi-flag">{t("brief.failed", { message: failed.message || failed.code })}</p>}
+            <MissionLanes
+              lanes={lanes} archived={todo.view?.archivedLanes ?? []}
+              tasks={every.byLane} waiting={new Map([...asks.byLane].map(([id, items]) => [id, items.length]))} loose={every.loose}
+              renderTask={i => <Task key={i.id} item={i} linked={links.items[i.id]} lanes={lanes} laneId={everyLane.get(i.id) ?? null} onLane={todo.lane} {...rest} />}
+              session={sessionFacts} liveWords={live => t(LIVE_MSGS[live as LiveState] ?? "brief.mission.live.unread")}
+              onOpenSession={onOpenSession} onOpenDesktop={onOpenDesktop} onLane={todo.lane ?? (() => {})} t={t} />
+          </div>
+        ) : (
         <div className="mi-grid">
           <div className="mi-main">
             <section className="mi-brief" aria-label={t("brief.section.summary")}>
@@ -482,14 +503,11 @@ export function MissionPage({ rows, now, desktop, onOpenSession, onOpenDesktop, 
             {keeperFailed && <p className="mi-flag">{t("brief.todo.keeperFailed", { message: keeperFailed.message || keeperFailed.code })}</p>}
 
             <Group id="mi-now" tone="now" title={t("brief.section.waiting")} items={waiting} empty={t("brief.mission.clear")}>
-              {waiting.map(i => <Task key={i.id} item={i} linked={links.items[i.id]} lanes={lanes} laneId={askLane.get(i.id) ?? null} showLane onLane={todo.lane} {...rest} />)}
+              {waiting.map(i => <Task key={i.id} item={i} linked={links.items[i.id]} lanes={lanes} laneId={askLane.get(i.id) ?? null} showLane {...rest} />)}
             </Group>
-            <MissionLanes
-              lanes={lanes} archived={todo.view?.archivedLanes ?? []}
-              tasks={placed.byLane} waiting={new Map([...asks.byLane].map(([id, items]) => [id, items.length]))} loose={placed.loose}
-              renderTask={i => <Task key={i.id} item={i} linked={links.items[i.id]} lanes={lanes} laneId={taskLane.get(i.id) ?? null} onLane={todo.lane} {...rest} />}
-              session={sessionFacts} liveWords={live => t(LIVE_MSGS[live as LiveState] ?? "brief.mission.live.unread")}
-              onOpenSession={onOpenSession} onOpenDesktop={onOpenDesktop} onLane={todo.lane ?? (() => {})} t={t} />
+            <Group id="mi-next" tone="next" title={t("brief.section.todo")} items={next} empty={t("brief.section.empty")}>
+              {next.map(i => <Task key={i.id} item={i} linked={links.items[i.id]} lanes={lanes} laneId={taskLane.get(i.id) ?? null} showLane {...rest} />)}
+            </Group>
             {closed.length > 0 && (
               <details className="mi-closed">
                 <summary className="mi-h">{t("brief.todo.recent")}<span className="mi-n">{closed.length}</span></summary>
@@ -514,6 +532,7 @@ export function MissionPage({ rows, now, desktop, onOpenSession, onOpenDesktop, 
             <Dismissed list={dismissed} onRestore={restore} t={t} />
           </aside>
         </div>
+        )}
       </div>
       <UndoLine undo={todo.undo} onUndo={restore} t={t} />
     </section>

@@ -1045,6 +1045,7 @@ const catalog: Catalog = {
   "board.view.group": "表示",
   "board.view.board": "ボード",
   "board.view.mission": "ミッション",
+  "board.view.lanes": "レーン",
   "board.view.workspace": "ワークスペース",
   "board.stage.shellUnavailable": "コマンドパネルを読み込めませんでした。ページを再読み込みしてください。",
   "board.stage.skipToPane": "ペインへ移動",

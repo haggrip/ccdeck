@@ -1079,6 +1079,7 @@ const catalog: Catalog = {
   "board.view.group": "Vizualizare",
   "board.view.board": "Tablă",
   "board.view.mission": "Misiune",
+  "board.view.lanes": "Culoare",
   "board.view.workspace": "Workspace",
   "board.stage.shellUnavailable": "Panoul de comenzi nu a putut fi încărcat. Reîncarcă pagina ca să-l folosești.",
   "board.stage.skipToPane": "Sari la zonă",

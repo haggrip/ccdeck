@@ -522,3 +522,8 @@ span.mi-live-main { cursor: default; }
   .ml-menu-item:hover { background: var(--bg-soft); }
   .ml-art-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 }
+
+/* The Lanes page (Mission's second tab): the lanes side by side where there is
+   room, one under another where there is not. */
+.ml-page { display: flex; flex-direction: column; gap: 10px; }
+.ml-page .ml-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr)); align-items: start; }

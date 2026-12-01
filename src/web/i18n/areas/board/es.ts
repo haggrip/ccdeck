@@ -1045,6 +1045,7 @@ const catalog: Catalog = {
   "board.view.group": "Vista",
   "board.view.board": "Tablero",
   "board.view.mission": "Misión",
+  "board.view.lanes": "Carriles",
   "board.view.workspace": "Workspace",
   "board.stage.shellUnavailable": "No se pudo cargar el Command Panel. Recarga la página para usarlo.",
   "board.stage.skipToPane": "Ir al panel",

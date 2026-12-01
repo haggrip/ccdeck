@@ -1045,6 +1045,7 @@ const catalog: Catalog = {
   "board.view.group": "檢視",
   "board.view.board": "畫布",
   "board.view.mission": "任務中心",
+  "board.view.lanes": "工作線",
   "board.view.workspace": "工作區",
   "board.stage.shellUnavailable": "無法載入指令面板。請重新載入頁面後使用。",
   "board.stage.skipToPane": "跳到窗格",

@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { rmTempDir } from "./rm-temp-dir";
-import { readMission, writeMission, MISSION_KEY } from "../use-mission";
+import { readMission, writeMission, MISSION_KEY, readMissionPage, writeMissionPage, MISSION_PAGE_KEY } from "../use-mission";
 import { desktopHref } from "../desktop-links";
 import { openerOf, type TodoItem, type TodoView } from "../status-todo";
 import { MissionPage, liveState, sourceOf, toneOf } from "../components/MissionView";
@@ -47,13 +47,27 @@ describe("Mission is the page a browser lands on", () => {
     expect(kept).toEqual({ [MISSION_KEY]: "0" });
   });
 
-  it("is the first of the topbar's views, with Workspace only where it is on offer", () => {
-    const three = renderToStaticMarkup(createElement(ViewSwitch, { view: "mission", workspace: true, onChange() {} }));
+  it("is the first of the topbar's views, Lanes next to it, with Workspace only where it is on offer", () => {
+    const four = renderToStaticMarkup(createElement(ViewSwitch, { view: "mission", workspace: true, onChange() {} }));
+    expect(four.match(/class="view-opt"/g)).toHaveLength(4);
+    expect(four).toMatch(/aria-pressed="true"[^>]*>.*Mission/);
+    expect(four.indexOf("Mission")).toBeLessThan(four.indexOf("Lanes"));
+    expect(four.indexOf("Lanes")).toBeLessThan(four.indexOf("Board"));
+    const lanes = renderToStaticMarkup(createElement(ViewSwitch, { view: "lanes", workspace: true, onChange() {} }));
+    expect(lanes.match(/aria-pressed="true"/g)).toHaveLength(1);
+    expect(lanes).toMatch(/aria-pressed="true"[^>]*>.*Lanes/);
+    const three = renderToStaticMarkup(createElement(ViewSwitch, { view: "board", workspace: false, onChange() {} }));
     expect(three.match(/class="view-opt"/g)).toHaveLength(3);
-    expect(three).toMatch(/aria-pressed="true"[^>]*>.*Mission/);
-    const two = renderToStaticMarkup(createElement(ViewSwitch, { view: "board", workspace: false, onChange() {} }));
-    expect(two.match(/class="view-opt"/g)).toHaveLength(2);
-    expect(two).not.toMatch(/Workspace/);
+    expect(three).not.toMatch(/Workspace/);
+  });
+
+  it("opens on the page this browser last had up, Mission unless it was Lanes", () => {
+    expect(readMissionPage(() => null)).toBe("mission");
+    expect(readMissionPage(k => (k === MISSION_PAGE_KEY ? "lanes" : null))).toBe("lanes");
+    expect(readMissionPage(k => (k === MISSION_PAGE_KEY ? "board" : null))).toBe("mission");
+    const kept: Record<string, string> = {};
+    writeMissionPage("lanes", (k, v) => { kept[k] = v; });
+    expect(kept).toEqual({ [MISSION_PAGE_KEY]: "lanes" });
   });
 });
 
