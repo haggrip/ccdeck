@@ -12,6 +12,19 @@ import { useCallback, useState } from "react";
 import { readStored, writeStored } from "./storage";
 
 export const MISSION_KEY = "agent-dag.mission";
+/** Which of Mission's two pages is up: Mission itself, or Lanes (owner,
+ *  2026-12-01: "I want lanes in a new tab, next to mission"). Its own key, so
+ *  a browser that never chose keeps landing on Mission. */
+export const MISSION_PAGE_KEY = "agent-dag.mission-page";
+export type MissionPage = "mission" | "lanes";
+
+export function readMissionPage(read: (key: string) => string | null = readStored): MissionPage {
+  return read(MISSION_PAGE_KEY) === "lanes" ? "lanes" : "mission";
+}
+
+export function writeMissionPage(page: MissionPage, write: (key: string, value: string) => void = writeStored): void {
+  write(MISSION_PAGE_KEY, page);
+}
 
 /** Anything but "0" reads as Mission: a browser that never chose lands on it. */
 export function readMission(read: (key: string) => string | null = readStored): boolean {
@@ -22,11 +35,16 @@ export function writeMission(on: boolean, write: (key: string, value: string) =>
   write(MISSION_KEY, on ? "1" : "0");
 }
 
-export function useMission(): { on: boolean; set(on: boolean): void } {
+export function useMission(): { on: boolean; page: MissionPage; set(on: boolean): void; setPage(page: MissionPage): void } {
   const [on, setOn] = useState<boolean>(() => readMission());
+  const [page, setPageState] = useState<MissionPage>(() => readMissionPage());
   const set = useCallback((next: boolean) => {
     setOn(next);
     writeMission(next);
   }, []);
-  return { on, set };
+  const setPage = useCallback((next: MissionPage) => {
+    setPageState(next);
+    writeMissionPage(next);
+  }, []);
+  return { on, page, set, setPage };
 }

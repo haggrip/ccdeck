@@ -984,16 +984,19 @@ function Inner() {
   // The topbar's switch: Mission, or one of the two views of the sessions.
   // Into Mission, Workspace's stage comes down as leaving it for the Board does;
   // the view remembered under it is kept for the way back.
+  const setMissionPage = mission.setPage;
   const switchTo = useCallback((next: SwitchView, how: "pointer" | "key") => {
-    if (next !== "mission") return switchView(next, how);
+    if (next !== "mission" && next !== "lanes") return switchView(next, how);
     runSwitch(how, () => {
       if (workspaceRef.current) {
         unpinBoard(appRef.current);
         leaveWorkspace();
       }
+      // Mission's two pages are one overlay: the switch says which is up.
+      setMissionPage(next);
       setMission(true);
     });
-  }, [switchView, leaveWorkspace, setMission]);
+  }, [switchView, leaveWorkspace, setMission, setMissionPage]);
   // Going to a session from Mission (a Sessions row, the waiting pill, a task's
   // card): the Board, where its card is, so the press lands somewhere visible.
   const missionRef = useMirroredRef(missionOn);
@@ -1552,7 +1555,7 @@ function Inner() {
           {/* Board | Workspace, left of the search field in the right-hand
               group: only where the Command Panel is on (use-view.ts), and never
               on a phone, where the Board is the whole of the deck. */}
-          {!phone && <ViewSwitch view={missionOn ? "mission" : inWorkspace ? "workspace" : "board"} workspace={stage.workspaceOffered} onChange={switchTo} />}
+          {!phone && <ViewSwitch view={missionOn ? mission.page : inWorkspace ? "workspace" : "board"} workspace={stage.workspaceOffered} onChange={switchTo} />}
           {/* Search, at the end of the bar (Settings is at the Panel bar's
               foot, Feedback in the corner after it). Who is waiting, by name,
               is the waiting pill's popover, and the selected session is named
@@ -1693,7 +1696,7 @@ function Inner() {
             with the Board kept under it (use-mission.ts). Its line to the deck
             lives while it is up. */}
         {missionOn && (
-          <MissionView rows={buildRows(stateRef.current, now, watchingSessions, archivedSessions)} now={now} desktop={desktopLinks}
+          <MissionView rows={buildRows(stateRef.current, now, watchingSessions, archivedSessions)} page={mission.page} now={now} desktop={desktopLinks}
             onOpenSession={goToSession} onOpenDesktop={openDesktop} remote={remoteMachines} onOpenRemote={openRemote} />
         )}
       </CanvasMain>

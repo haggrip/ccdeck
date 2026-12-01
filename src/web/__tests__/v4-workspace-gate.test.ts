@@ -56,9 +56,11 @@ describe("with the Command Panel off", () => {
   it("the switch is two buttons that say which view is on, and tell how they were pressed", () => {
     const calls: Array<[string, string]> = [];
     const tree = ViewSwitch({ view: "board", onChange: (v, how) => calls.push([v, how]) }) as { props: { children: Array<{ props: Record<string, unknown> }> } };
-    // CHANGED ON PURPOSE (Mission, use-mission.ts): Mission is the first button.
-    const [mission, board, workspace] = tree.props.children;
+    // CHANGED ON PURPOSE (Mission, use-mission.ts): Mission is the first button,
+    // and Lanes, Mission's second page, the one after it.
+    const [mission, lanes, board, workspace] = tree.props.children;
     expect(mission.props["aria-pressed"]).toBe(false);
+    expect(lanes.props["aria-pressed"]).toBe(false);
     expect(board.props["aria-pressed"]).toBe(true);
     expect(workspace.props["aria-pressed"]).toBe(false);
     (workspace.props.onClick as (e: { detail: number }) => void)({ detail: 1 });

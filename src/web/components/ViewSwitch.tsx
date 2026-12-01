@@ -21,6 +21,7 @@ import { StatusGlyph } from "./StatusPane";
 // Keys, read with `t` where they are drawn.
 export const VIEW_SWITCH_LABEL_MSG = "board.view.group";
 export const MISSION_LABEL_MSG = "board.view.mission";
+export const LANES_LABEL_MSG = "board.view.lanes";
 export const BOARD_LABEL_MSG = "board.view.board";
 export const WORKSPACE_LABEL_MSG = "board.view.workspace";
 
@@ -34,8 +35,12 @@ const WorkspaceGlyph = () => <KitIcon name="workspace" className="glyph" />;
  *  own glyph, a short list with ticks. */
 const MissionGlyph = StatusGlyph;
 
-/** What the switch shows: one of the two views of the sessions, or Mission. */
-export type SwitchView = View | "mission";
+/** Lanes, Mission's second page: the work as outcomes (MissionLanes.tsx). */
+const LanesGlyph = () => <KitIcon name="group" className="glyph" />;
+
+/** What the switch shows: one of the two views of the sessions, or one of
+ *  Mission's two pages. */
+export type SwitchView = View | "mission" | "lanes";
 
 export interface ViewSwitchProps {
   view: SwitchView;
@@ -55,6 +60,9 @@ export default function ViewSwitch({ view, workspace = true, onChange }: ViewSwi
     <div className="view-switch" role="group" aria-label={t(VIEW_SWITCH_LABEL_MSG)}>
       <button type="button" className="view-opt" aria-pressed={view === "mission"} onClick={press("mission")}>
         <MissionGlyph />{t(MISSION_LABEL_MSG)}
+      </button>
+      <button type="button" className="view-opt" aria-pressed={view === "lanes"} onClick={press("lanes")}>
+        <LanesGlyph />{t(LANES_LABEL_MSG)}
       </button>
       <button type="button" className="view-opt" aria-pressed={view === "board"} onClick={press("board")}>
         <BoardGlyph />{t(BOARD_LABEL_MSG)}
